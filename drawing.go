@@ -1,7 +1,5 @@
 package p5go
 
-import "syscall/js"
-
 // Background sets the background color of the canvas.
 func (c *Canvas) Background(args ...any) {
 	c.p5Instance.Call("background", args...)
@@ -89,7 +87,7 @@ func (c *Canvas) Square(x, y, s float64) {
 // BeginShape begins recording vertices for a shape.
 func (c *Canvas) BeginShape(kind ...ShapeType) {
 	if len(kind) > 0 {
-		c.p5Instance.Call("beginShape", js.Global().Get(string(kind[0])))
+		c.p5Instance.Call("beginShape", c.p5Instance.Get(string(kind[0])))
 	} else {
 		c.p5Instance.Call("beginShape")
 	}
@@ -107,7 +105,7 @@ func (c *Canvas) Vertex(x, y float64, z ...float64) {
 // EndShape ends recording vertices for a shape.
 func (c *Canvas) EndShape(mode ...ShapeType) {
 	if len(mode) > 0 {
-		c.p5Instance.Call("endShape", js.Global().Get(string(mode[0])))
+		c.p5Instance.Call("endShape", c.p5Instance.Get(string(mode[0])))
 	} else {
 		c.p5Instance.Call("endShape")
 	}
