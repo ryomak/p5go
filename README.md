@@ -52,6 +52,7 @@ See the [examples directory](example/) for more:
 - [Playground](example/playground/) - Interactive animation with mouse events
 - [Solar System](example/solar_system/) - 3D spheres with `PointLight` + `SpecularMaterial`
 - [Wireframe Sphere](example/wireframe_sphere/) - Stroke-only `Sphere` and `Torus` in WEBGL
+- [Shader](example/shader/) - A planet whose shader is written in Go
 
 ## Features
 
@@ -59,6 +60,7 @@ See the [examples directory](example/) for more:
 - 3D primitives in WEBGL mode: `Box`, `Sphere`, `Ellipsoid`, `Cylinder`, `Cone`, `Plane`, `Torus`
 - Lighting & materials: `AmbientLight`, `DirectionalLight`, `PointLight`, `SpotLight`, `AmbientMaterial`, `SpecularMaterial`, `EmissiveMaterial`, `NormalMaterial`, `Shininess`
 - Camera control: `Camera`, `Perspective`, `Ortho`, `OrbitControl`
+- Shaders: written in Go with `BuildShader`, or in GLSL with `CreateShader`
 - Styling: colors, strokes, fills, transformations
 - Events: mouse and keyboard input
 - Export: save as image or animated GIF
@@ -110,6 +112,32 @@ c.PointLight(255, 240, 200, 0, 0, 0)
 c.SpecularMaterial(220, 120, 80)
 c.Shininess(40)
 ```
+
+## Shaders
+
+A shader computes the color of every pixel on the graphics card. `BuildShader` lets you write one in Go, without GLSL:
+
+```go
+var waves *p5go.Shader
+
+// in Setup, after c.CreateCanvas(400, 400, p5go.WEBGL)
+waves = c.BuildShader(func(s *p5go.ShaderBuilder) {
+	time := s.UniformFloat(func() float64 { return float64(c.FrameCount()) / 60 })
+	at := s.TexCoord() // from 0 to 1 across the shape
+	wave := at.X().Mul(20).Add(time).Sin().Mul(0.5).Add(0.5)
+	s.SetColor(s.Vec(wave, at.Y(), 1))
+})
+
+// in Draw
+c.Shader(waves)
+c.Plane(300, 300)
+```
+
+- The function runs once. It records the calculation, which p5go translates into GLSL. Go loops and helper functions work; for a decision that depends on the pixel, use `condition.If(yes, no)` instead of a Go `if`.
+- Uniforms are Go functions. `c.Shader` calls them again, so there is no `setUniform`.
+- `SetPosition` moves the corners of a shape. Values used for both the position and the color are handed over automatically.
+- `Noise`, `Random` and `Rotate` are built in.
+- Loops that end early, such as ray marching, need GLSL: use `c.CreateShader(vertex, fragment)` and `shader.SetUniform(name, value)`.
 
 ## Contributing
 
