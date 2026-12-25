@@ -13,6 +13,7 @@
 // - Mathematical functions (math.go)
 // - Text rendering (text.go)
 // - Pixel and image operations (pixels.go)
+// - Shaders written in Go or GLSL (shader.go, shader_builder.go)
 // - Input handling (input.go)
 // - Environment and frame control (environment.go)
 // - Helper types and structures (types.go)
