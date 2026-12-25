@@ -4,6 +4,7 @@ package p5go
 
 import (
 	"strings"
+	"syscall/js"
 	"testing"
 )
 
@@ -88,6 +89,53 @@ func TestShaderLongExpressionsAreSplit(t *testing.T) {
 		if strings.Count(line, "(") > maxNesting+5 {
 			t.Fatalf("nested too deeply: %s", line)
 		}
+	}
+}
+
+func TestShaderExpensiveBranchesAreLazy(t *testing.T) {
+	_, fragment, _ := compileShader(func(s *ShaderBuilder) {
+		at := s.TexCoord()
+		shared := at.Mul(3).Floor()
+		clouds := s.Noise(at.Add(shared)).Add(s.Noise(at.Mul(2)))
+		s.SetColor(at.X().Less(0.5).If(clouds, shared.X()))
+	})
+	want := `void main() {
+  vec2 t0 = floor((v0 * 3.0));
+  float t1;
+  if ((v0.x < 0.5)) {
+  t1 = (p5goNoise((v0 + t0)) + p5goNoise((v0 * 2.0)));
+  } else {
+  t1 = t0.x;
+  }
+  gl_FragColor = vec4(vec3(t1), 1.0);
+}
+`
+	if !strings.HasSuffix(fragment, want) {
+		t.Errorf("fragment program:\n%s\nwant the end:\n%s", fragment, want)
+	}
+}
+
+func TestShaderValuesNeededElsewhereComeBeforeTheBranch(t *testing.T) {
+	_, fragment, _ := compileShader(func(s *ShaderBuilder) {
+		at := s.TexCoord()
+		noise := s.Noise(at)
+		branch := at.X().Less(0.5).If(noise.Add(s.Noise(at.Mul(2))), 0)
+		s.SetColor(branch.Add(noise))
+	})
+	if use, branch := strings.Index(fragment, "= p5goNoise(v0)"), strings.Index(fragment, "if ("); use < 0 || use > branch {
+		t.Errorf("the shared noise is not computed first:\n%s", fragment)
+	}
+}
+
+func TestSameValue(t *testing.T) {
+	object := js.Global().Get("Object").New()
+	for _, v := range []any{1.5, true, [3]float64{1, 2, 3}, object} {
+		if !sameValue(v, v) || sameValue(nil, v) || sameValue(v, 7.0) {
+			t.Errorf("sameValue is wrong for %v", v)
+		}
+	}
+	if list := []any{1}; sameValue(list, list) {
+		t.Error("a slice can change without notice")
 	}
 }
 
