@@ -17,6 +17,7 @@ type Shader struct {
 type uniform struct {
 	name  string
 	value func() any
+	last  any // the value that the graphics card has
 }
 
 // CreateShader creates a shader from GLSL source code. Its uniforms are set
@@ -57,9 +58,26 @@ func (c *Canvas) BuildShader(build func(s *ShaderBuilder)) *Shader {
 // after they change.
 func (c *Canvas) Shader(s *Shader) {
 	c.p5Instance.Call("shader", s.value)
-	for _, u := range s.uniforms {
-		s.SetUniform(u.name, u.value())
+	for i := range s.uniforms {
+		u := &s.uniforms[i]
+		if value := u.value(); !sameValue(u.last, value) {
+			s.SetUniform(u.name, value)
+			u.last = value
+		}
 	}
+}
+
+// sameValue reports whether a uniform still has the same value. Sending values
+// is slow, and a sketch may call Canvas.Shader for hundreds of shapes.
+func sameValue(a, b any) bool {
+	switch b := b.(type) {
+	case float64, bool, [2]float64, [3]float64, [4]float64, [9]float64, [16]float64, *Canvas:
+		return a == b
+	case js.Value:
+		a, ok := a.(js.Value)
+		return ok && a.Equal(b)
+	}
+	return false
 }
 
 // ResetShader makes the following shapes use the shaders of p5 again.

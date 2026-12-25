@@ -117,24 +117,41 @@ func (s *stage) declare(qualifier string, kind exprKind, name string) {
 	}
 }
 
+// resolve skips PerVertex in the vertex program, where it changes nothing.
+func (s *stage) resolve(e *Expr) *Expr {
+	for e.op == opPerVertex && !s.fragment {
+		e = e.args[0]
+	}
+	return e
+}
+
+// inputs returns the values that a value is computed from in this stage.
+func (s *stage) inputs(e *Expr) []*Expr {
+	if e.op == opPerVertex {
+		return nil // the vertex program computes it
+	}
+	args := make([]*Expr, len(e.args))
+	for i, a := range e.args {
+		args[i] = s.resolve(a)
+	}
+	return args
+}
+
 // count finds out how often each value is used in this stage.
 func (s *stage) count(e *Expr) {
-	if e.op == opPerVertex && !s.fragment {
-		s.count(e.args[0])
-		return
-	}
+	e = s.resolve(e)
 	s.uses[e]++
-	if s.uses[e] > 1 || e.op == opPerVertex {
-		return
-	}
-	for _, a := range e.args {
-		s.count(a)
+	if s.uses[e] == 1 {
+		for _, a := range s.inputs(e) {
+			s.count(a)
+		}
 	}
 }
 
 // emit returns the code of a value. Values that are used more than once are
 // computed once and kept in a local variable.
 func (s *stage) emit(e *Expr) term {
+	e = s.resolve(e)
 	if t, ok := s.done[e]; ok {
 		return t
 	}
@@ -156,16 +173,18 @@ func (s *stage) emit(e *Expr) term {
 			t.code = e.text
 		}
 	case opPerVertex:
-		if s.fragment {
-			t.code = s.varying(fmt.Sprintf("%p", e), e)
-		} else {
-			t = s.emit(e.args[0])
-		}
+		t.code = s.varying(fmt.Sprintf("%p", e), e)
 	case opPixel:
 		if !s.fragment {
 			shaderPanic("PixelPosition can only be used for the color")
 		}
 		t.code = e.text
+	case opIf:
+		if code, ok := s.emitBranches(e); ok {
+			t.code = code
+			break
+		}
+		fallthrough
 	default:
 		codes := make([]any, len(e.args))
 		for i, a := range e.args {
@@ -175,8 +194,7 @@ func (s *stage) emit(e *Expr) term {
 		}
 		t.code = fmt.Sprintf(e.text, codes...)
 		if s.uses[e] > 1 || t.nesting > maxNesting {
-			name := fmt.Sprintf("t%d", s.locals)
-			s.locals++
+			name := s.local()
 			fmt.Fprintf(&s.body, "  %s %s = %s;\n", e.kind.glsl(), name, t.code)
 			t = term{code: name}
 		}
@@ -185,12 +203,105 @@ func (s *stage) emit(e *Expr) term {
 	return t
 }
 
+func (s *stage) local() string {
+	s.locals++
+	return fmt.Sprintf("t%d", s.locals-1)
+}
+
+// minBranchCost is the cost from which on a branch gets an if statement.
+const minBranchCost = 10
+
+// emitBranches writes an if statement, so that only the needed one of two
+// expensive branches is computed. It returns the variable with the result, or
+// false if both branches are cheap.
+func (s *stage) emitBranches(e *Expr) (string, bool) {
+	args := s.inputs(e)
+	yes, no := s.only(args[1]), s.only(args[2])
+	if cost(yes) < minBranchCost && cost(no) < minBranchCost {
+		return "", false
+	}
+	condition := s.emit(args[0]).code
+	// What is also needed elsewhere has to be computed before the if statement.
+	for _, branch := range [][]*Expr{yes, no} {
+		inside := map[*Expr]bool{}
+		for _, v := range branch {
+			inside[v] = true
+		}
+		for _, v := range branch {
+			for _, a := range s.inputs(v) {
+				if !inside[a] {
+					s.emit(a)
+				}
+			}
+		}
+	}
+	if len(yes) == 0 {
+		s.emit(args[1])
+	}
+	if len(no) == 0 {
+		s.emit(args[2])
+	}
+
+	name := s.local()
+	fmt.Fprintf(&s.body, "  %s %s;\n  if (%s) {\n", e.kind.glsl(), name, condition)
+	fmt.Fprintf(&s.body, "  %s = %s;\n  } else {\n", name, s.emit(args[1]).code)
+	fmt.Fprintf(&s.body, "  %s = %s;\n  }\n", name, s.emit(args[2]).code)
+	return name, true
+}
+
+// only lists the values that nothing but one branch of an Expr.If needs.
+func (s *stage) only(branch *Expr) []*Expr {
+	var order []*Expr // every value comes after the ones it is computed from
+	seen := map[*Expr]bool{}
+	var visit func(e *Expr)
+	visit = func(e *Expr) {
+		if seen[e] {
+			return
+		}
+		seen[e] = true
+		for _, a := range s.inputs(e) {
+			visit(a)
+		}
+		order = append(order, e)
+	}
+	visit(branch)
+
+	inside := map[*Expr]int{branch: 1} // uses by values of the list
+	var list []*Expr
+	for i := len(order) - 1; i >= 0; i-- {
+		e := order[i]
+		if _, done := s.done[e]; done || inside[e] != s.uses[e] {
+			continue
+		}
+		list = append(list, e)
+		for _, a := range s.inputs(e) {
+			inside[a]++
+		}
+	}
+	return list
+}
+
+// cost estimates how long it takes to compute values.
+func cost(values []*Expr) int {
+	sum := 0
+	for _, e := range values {
+		switch {
+		case e.op != opCompute && e.op != opIf:
+		case strings.HasPrefix(e.text, "texture2D") || strings.HasPrefix(e.text, "p5go"):
+			sum += minBranchCost
+		default:
+			sum++
+		}
+	}
+	return sum
+}
+
 func (c *compiler) uniform(e *Expr) string {
 	name, ok := c.uniformNames[e]
 	if !ok {
 		name = fmt.Sprintf("p%d", len(c.uniforms))
 		c.uniformNames[e] = name
-		c.uniforms = append(c.uniforms, uniform{name, e.read})
+		c.uniforms = append(c.uniforms, uniform{name: name, value: e.read})
 	}
 	return name
 }

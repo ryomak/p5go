@@ -69,6 +69,7 @@ type exprOp int
 
 const (
 	opCompute   exprOp = iota // text with args
+	opIf                      // args[0] decides between args[1] and args[2]
 	opLiteral                 // text
 	opBuiltin                 // text is a uniform that p5 sets, or a variable of GLSL
 	opAttribute               // text is an attribute that p5 sets
@@ -554,9 +555,10 @@ func (e *Expr) Or(other *Expr) *Expr {
 // Not reports whether a condition is false.
 func (e *Expr) Not() *Expr { return compute(kindBool, "(!%s)", toKind("Not", kindBool, e)) }
 
-// If returns yes where the condition is true, and no elsewhere.
+// If returns yes where the condition is true, and no elsewhere. If one of them
+// takes long to compute, it is only computed where it is needed.
 func (e *Expr) If(yes, no any) *Expr {
 	toKind("If", kindBool, e)
 	kind, args := widen("If", yes, no)
-	return compute(kind, "(%s ? %s : %s)", e, args[0], args[1])
+	return &Expr{kind: kind, op: opIf, text: "(%s ? %s : %s)", args: []*Expr{e, args[0], args[1]}}
 }
